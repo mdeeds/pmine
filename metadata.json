@@ -1,0 +1,6 @@
+{
+  "name": "SweepShare",
+  "description": "Peer-to-peer multiplayer Minesweeper with simultaneous 15-second turns, shared flood-fill regions, and strategic point banking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
