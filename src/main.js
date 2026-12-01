@@ -1,4 +1,3 @@
-import './index.css';
 import {
   BOARD_PRESETS,
   cellKey,
