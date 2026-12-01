@@ -2,9 +2,11 @@ import './index.css';
 import {
   BOARD_PRESETS,
   cellKey,
+  DEFAULT_CUSTOM_CONFIG,
   formatPoints,
   formatShare,
   getLivingActivePlayers,
+  sanitizeCustomConfig,
 } from './gameEngine.js';
 import { normalizeRoomCode, PeerGameSession } from './peerSession.js';
 import { sound } from './sound.js';
@@ -60,6 +62,7 @@ class SweepShareApp {
     this.initialRoomCode = getInitialRoomFromUrl();
     this.savedName = loadSavedName();
     this.selectedPreset = 'classic';
+    this.customConfig = { ...DEFAULT_CUSTOM_CONFIG };
 
     this.session = null;
     this.gameState = null;
@@ -130,7 +133,7 @@ class SweepShareApp {
     }
   }
 
-  connectToRoom({ roomCode, playerName, presetKey }) {
+  connectToRoom({ roomCode, playerName, presetKey, customConfig }) {
     if (this.session) {
       this.session.destroy();
       this.session = null;
@@ -140,6 +143,9 @@ class SweepShareApp {
     savePlayerName(cleanName);
     this.savedName = cleanName;
     this.selectedPreset = presetKey || 'classic';
+    if (customConfig) {
+      this.customConfig = sanitizeCustomConfig(customConfig);
+    }
     this.errorMessage = '';
     this.localFlags.clear();
     this.flagMode = false;
@@ -176,6 +182,7 @@ class SweepShareApp {
       roomCode,
       playerName: cleanName,
       presetKey: this.selectedPreset,
+      customConfig: this.customConfig,
     });
   }
 
@@ -393,14 +400,18 @@ class SweepShareApp {
 
   renderHome() {
     const hasPrefilledCode = Boolean(this.initialRoomCode);
-    const presetButtons = Object.values(BOARD_PRESETS)
+    const presetOptionsList = [
+      ...Object.values(BOARD_PRESETS).map((p) => ({ key: p.key, label: p.label })),
+      { key: 'custom', label: 'Custom' },
+    ];
+    const presetButtons = presetOptionsList
       .map((preset) => {
         const active = this.selectedPreset === preset.key;
         return `
           <button
             type="button"
             data-preset="${preset.key}"
-            class="preset-btn px-3 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            class="preset-btn px-2.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               active
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -411,6 +422,9 @@ class SweepShareApp {
         `;
       })
       .join('');
+    const customClean = sanitizeCustomConfig(this.customConfig);
+    const customTotal = customClean.rows * customClean.cols;
+    const customDensity = ((customClean.mines / customTotal) * 100).toFixed(1);
 
     this.root.innerHTML = `
       <div class="min-h-screen flex flex-col bg-slate-100">
@@ -515,12 +529,52 @@ class SweepShareApp {
                   />
                 </div>
 
-                <div class="space-y-1.5">
+                <div class="space-y-2">
                   <span class="block text-xs font-semibold text-slate-700">
                     Board Size (when creating a new room)
                   </span>
-                  <div class="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
                     ${presetButtons}
+                  </div>
+                  <div id="home-custom-panel" class="${this.selectedPreset === 'custom' ? '' : 'hidden'} pt-2 space-y-2">
+                    <div class="grid grid-cols-3 gap-2.5">
+                      <label class="block space-y-1">
+                        <span class="text-xs text-slate-600">Rows (6–24)</span>
+                        <input
+                          id="custom-rows-input"
+                          type="number"
+                          min="6"
+                          max="24"
+                          value="${customClean.rows}"
+                          class="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums bg-slate-50 border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </label>
+                      <label class="block space-y-1">
+                        <span class="text-xs text-slate-600">Cols (6–30)</span>
+                        <input
+                          id="custom-cols-input"
+                          type="number"
+                          min="6"
+                          max="30"
+                          value="${customClean.cols}"
+                          class="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums bg-slate-50 border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </label>
+                      <label class="block space-y-1">
+                        <span class="text-xs text-slate-600">Mines</span>
+                        <input
+                          id="custom-mines-input"
+                          type="number"
+                          min="1"
+                          max="${customTotal - 1}"
+                          value="${customClean.mines}"
+                          class="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums bg-slate-50 border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </label>
+                    </div>
+                    <p id="custom-density-text" class="text-xs text-slate-500 font-mono tabular-nums">
+                      ${customTotal} squares · ${customDensity}% mine density
+                    </p>
                   </div>
                 </div>
 
@@ -580,6 +634,32 @@ class SweepShareApp {
       });
     }
 
+    const customPanel = document.getElementById('home-custom-panel');
+    const customRowsInput = document.getElementById('custom-rows-input');
+    const customColsInput = document.getElementById('custom-cols-input');
+    const customMinesInput = document.getElementById('custom-mines-input');
+    const customDensityText = document.getElementById('custom-density-text');
+
+    const syncCustomDensity = () => {
+      if (!customRowsInput || !customColsInput || !customMinesInput) return;
+      const clean = sanitizeCustomConfig({
+        rows: customRowsInput.value,
+        cols: customColsInput.value,
+        mines: customMinesInput.value,
+      });
+      this.customConfig = clean;
+      const total = clean.rows * clean.cols;
+      customMinesInput.max = String(total - 1);
+      if (customDensityText) {
+        const pct = ((clean.mines / total) * 100).toFixed(1);
+        customDensityText.textContent = `${total} squares · ${pct}% mine density`;
+      }
+    };
+
+    [customRowsInput, customColsInput, customMinesInput].forEach((el) => {
+      if (el) el.addEventListener('input', syncCustomDensity);
+    });
+
     const presetBtns = document.querySelectorAll('.preset-btn');
     presetBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -592,6 +672,9 @@ class SweepShareApp {
           other.classList.toggle('text-slate-600', !active);
           other.classList.toggle('hover:text-slate-900', !active);
         });
+        if (customPanel) {
+          customPanel.classList.toggle('hidden', this.selectedPreset !== 'custom');
+        }
       });
     });
 
@@ -599,10 +682,14 @@ class SweepShareApp {
       if (e) e.preventDefault();
       const playerName = nameInput ? nameInput.value : this.savedName;
       const roomCode = codeInput ? codeInput.value : this.initialRoomCode;
+      if (this.selectedPreset === 'custom') {
+        syncCustomDensity();
+      }
       this.connectToRoom({
         roomCode,
         playerName,
         presetKey: this.selectedPreset,
+        customConfig: this.customConfig,
       });
     };
 
@@ -643,13 +730,15 @@ class SweepShareApp {
 
     const roomMeta = `Room ${state.roomCode} · ${state.rows}×${state.cols} · ${state.mineCount} Mines`;
 
-    // Determine cell sizing dynamically so Compact/Classic/Large all fit comfortably
+    // Determine cell sizing dynamically so Compact/Classic/Large/Custom all fit comfortably
     const cellSizeClass =
       state.cols <= 10
         ? 'w-10 h-10 text-base'
         : state.cols <= 16
           ? 'w-7 h-7 sm:w-8 sm:h-8 text-xs sm:text-sm'
-          : 'w-6 h-6 sm:w-7 sm:h-7 text-xs';
+          : state.cols <= 24
+            ? 'w-6 h-6 sm:w-7 sm:h-7 text-xs'
+            : 'w-5 h-5 sm:w-6 sm:h-6 text-[11px]';
 
     // Sort players by storedPoints desc, then tempPoints desc
     const sortedPlayers = [...state.players].sort((a, b) => {
@@ -657,16 +746,26 @@ class SweepShareApp {
       return b.tempPoints - a.tempPoints;
     });
 
-    let autoFlaggedCount = 0;
+    let unrevealedCount = 0;
+    let explodedMinesCount = 0;
+    let markedCount = 0;
     for (let r = 0; r < state.rows; r += 1) {
       for (let c = 0; c < state.cols; c += 1) {
         const cell = state.board[r][c];
-        if (!cell.revealed && cell.autoFlagged) {
-          autoFlaggedCount += 1;
+        if (!cell.revealed) {
+          unrevealedCount += 1;
+          if (cell.autoFlagged || this.localFlags.has(cellKey(r, c))) {
+            markedCount += 1;
+          }
+        } else if (cell.isMine) {
+          explodedMinesCount += 1;
         }
       }
     }
-    const totalFlagged = autoFlaggedCount + this.localFlags.size;
+    const unmarkedSquares = Math.max(0, unrevealedCount - markedCount);
+    const unmarkedMines = Math.max(0, state.mineCount - explodedMinesCount - markedCount);
+    const mineRiskPct =
+      unmarkedSquares > 0 ? ((unmarkedMines / unmarkedSquares) * 100).toFixed(1) : '0.0';
 
     const boardHtml = this.buildBoardHtml(state, me, cellSizeClass);
     const playersHtml = this.buildPlayersHtml(state, sortedPlayers);
@@ -684,13 +783,22 @@ class SweepShareApp {
               ${lobbyOrEndHtml}
 
               <div class="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 shadow-xs space-y-4">
-                <div class="flex flex-wrap items-center justify-between gap-3">
-                  <div class="flex items-center gap-3 text-xs font-medium text-slate-600 tabular-nums">
-                    <span>Round ${state.round}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>${state.revealedSafeCount}/${state.totalSafeCount} safe cleared</span>
-                    <span aria-hidden="true">·</span>
-                    <span>${totalFlagged}/${state.mineCount} flagged</span>
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                  <div class="space-y-1 text-xs font-medium text-slate-600 tabular-nums">
+                    <div class="flex flex-wrap items-center gap-2.5">
+                      <span>Round ${state.round}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>${state.revealedSafeCount}/${state.totalSafeCount} safe cleared</span>
+                      <span aria-hidden="true">·</span>
+                      <span>${markedCount}/${state.mineCount} marked</span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2.5 font-mono text-slate-700">
+                      <span>${unrevealedCount} unrevealed (${unmarkedSquares} unmarked)</span>
+                      <span aria-hidden="true">·</span>
+                      <span>${unmarkedMines} unmarked ${unmarkedMines === 1 ? 'mine' : 'mines'}</span>
+                      <span aria-hidden="true">·</span>
+                      <span class="font-semibold text-slate-900">${mineRiskPct}% mine risk (${unmarkedMines}/${unmarkedSquares})</span>
+                    </div>
                   </div>
 
                   <div class="flex items-center gap-2">
@@ -789,7 +897,7 @@ class SweepShareApp {
               <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-2 text-xs text-slate-600 leading-relaxed">
                 <div class="font-semibold text-slate-900">Quick Rules</div>
                 <p>First pick starts a 15s countdown for other players. All picks reveal together.</p>
-                <p>Hitting a mine clears all unstored points, halves your stored points, and halves your share. Only <strong class="text-slate-800">Stored Points</strong> count when the game ends, and if all players store in the same round, the game ends immediately before temporary points are banked.</p>
+                <p>Hitting a mine clears all unstored points, halves your stored points, and halves your share. Clearing all safe squares automatically banks everyone's unbanked points; if all players store in the same round, the game ends immediately before temporary points are banked.</p>
               </div>
             </aside>
           </div>
@@ -875,13 +983,17 @@ class SweepShareApp {
   buildLobbyOrEndHtml(state, sortedPlayers) {
     if (state.status === 'LOBBY') {
       const isHost = this.role === 'host';
-      const presetOptions = Object.values(BOARD_PRESETS)
+      const lobbyPresetList = [
+        ...Object.values(BOARD_PRESETS).map((p) => ({ key: p.key, label: p.label })),
+        { key: 'custom', label: 'Custom' },
+      ];
+      const presetOptions = lobbyPresetList
         .map(
           (p) => `
             <button
               type="button"
               data-lobby-preset="${p.key}"
-              class="lobby-preset-btn px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+              class="lobby-preset-btn px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 state.presetKey === p.key ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }"
             >
@@ -891,30 +1003,60 @@ class SweepShareApp {
         )
         .join('');
 
+      const lobbyCustom = sanitizeCustomConfig(state.customConfig || this.customConfig);
+      const lobbyCustomHtml =
+        isHost && state.presetKey === 'custom'
+          ? `
+            <div class="w-full pt-3 border-t border-slate-100 flex flex-wrap items-end gap-3">
+              <label class="space-y-1">
+                <span class="block text-xs text-slate-600">Rows (6–24)</span>
+                <input id="lobby-custom-rows" type="number" min="6" max="24" value="${lobbyCustom.rows}" class="w-20 px-2.5 py-1.5 text-xs font-mono tabular-nums bg-slate-50 border border-slate-300 rounded-lg text-slate-900" />
+              </label>
+              <label class="space-y-1">
+                <span class="block text-xs text-slate-600">Cols (6–30)</span>
+                <input id="lobby-custom-cols" type="number" min="6" max="30" value="${lobbyCustom.cols}" class="w-20 px-2.5 py-1.5 text-xs font-mono tabular-nums bg-slate-50 border border-slate-300 rounded-lg text-slate-900" />
+              </label>
+              <label class="space-y-1">
+                <span class="block text-xs text-slate-600">Mines</span>
+                <input id="lobby-custom-mines" type="number" min="1" max="${lobbyCustom.rows * lobbyCustom.cols - 1}" value="${lobbyCustom.mines}" class="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums bg-slate-50 border border-slate-300 rounded-lg text-slate-900" />
+              </label>
+              <button id="lobby-apply-custom-btn" type="button" class="px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer">
+                Apply Size
+              </button>
+              <span class="text-xs font-mono text-slate-500 tabular-nums pb-1.5">
+                ${((lobbyCustom.mines / (lobbyCustom.rows * lobbyCustom.cols)) * 100).toFixed(1)}% density
+              </span>
+            </div>
+          `
+          : '';
+
       return `
-        <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
-          <div class="space-y-1">
-            <h1 class="font-display text-xl font-bold text-slate-900">Lobby Open · Share Code "${escapeHtml(state.roomCode)}"</h1>
-            <p class="text-xs text-slate-600">
-              ${
-                isHost
-                  ? 'Start whenever you are ready. Friends can still join mid-game using the invite link.'
-                  : 'Waiting for the room host to start the match.'
-              }
-            </p>
+        <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div class="space-y-1">
+              <h1 class="font-display text-xl font-bold text-slate-900">Lobby Open · Share Code "${escapeHtml(state.roomCode)}"</h1>
+              <p class="text-xs text-slate-600">
+                ${
+                  isHost
+                    ? 'Start whenever you are ready. Friends can still join mid-game using the invite link.'
+                    : 'Waiting for the room host to start the match.'
+                }
+              </p>
+            </div>
+            ${
+              isHost
+                ? `<div class="flex flex-wrap items-center gap-3">
+                    <div class="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                      ${presetOptions}
+                    </div>
+                    <button id="host-start-btn" type="button" class="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer">
+                      Start Match
+                    </button>
+                  </div>`
+                : ''
+            }
           </div>
-          ${
-            isHost
-              ? `<div class="flex flex-wrap items-center gap-3">
-                  <div class="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                    ${presetOptions}
-                  </div>
-                  <button id="host-start-btn" type="button" class="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer">
-                    Start Match
-                  </button>
-                </div>`
-              : ''
-          }
+          ${lobbyCustomHtml}
         </div>
       `;
     }
@@ -924,7 +1066,7 @@ class SweepShareApp {
       const winners = sortedPlayers.filter((p) => p.storedPoints === topScore);
       const reasonText =
         state.endReason === 'BOARD_CLEARED'
-          ? 'All safe squares cleared'
+          ? 'All safe squares cleared (unbanked points banked)'
           : state.endReason === 'ALL_STORED'
             ? 'All living players stored simultaneously (unbanked points forfeited)'
             : 'All players hit a mine';
@@ -1130,10 +1272,28 @@ class SweepShareApp {
     document.querySelectorAll('.lobby-preset-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (this.session) {
-          this.session.hostChangePreset(btn.dataset.lobbyPreset);
+          this.session.hostChangePreset(btn.dataset.lobbyPreset, this.customConfig);
         }
       });
     });
+
+    const lobbyApplyCustomBtn = document.getElementById('lobby-apply-custom-btn');
+    if (lobbyApplyCustomBtn) {
+      lobbyApplyCustomBtn.addEventListener('click', () => {
+        const rEl = document.getElementById('lobby-custom-rows');
+        const cEl = document.getElementById('lobby-custom-cols');
+        const mEl = document.getElementById('lobby-custom-mines');
+        const nextCustom = sanitizeCustomConfig({
+          rows: rEl?.value,
+          cols: cEl?.value,
+          mines: mEl?.value,
+        });
+        this.customConfig = nextCustom;
+        if (this.session) {
+          this.session.hostChangePreset('custom', nextCustom);
+        }
+      });
+    }
 
     const flagBtn = document.getElementById('flag-mode-btn');
     if (flagBtn) {

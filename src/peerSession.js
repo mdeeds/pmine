@@ -80,6 +80,7 @@ export class PeerGameSession {
     this.clientId = getOrCreateTabClientId();
     this.playerName = 'Player';
     this.presetKey = 'classic';
+    this.customConfig = null;
 
     // Host state
     this.hostState = null;
@@ -91,10 +92,11 @@ export class PeerGameSession {
     this.destroyed = false;
   }
 
-  connect({ roomCode, playerName, presetKey = 'classic' }) {
+  connect({ roomCode, playerName, presetKey = 'classic', customConfig = null }) {
     this.destroyed = false;
     this.playerName = playerName || 'Player';
     this.presetKey = presetKey || 'classic';
+    this.customConfig = customConfig;
 
     const cleaned = normalizeRoomCode(roomCode);
     if (!cleaned) {
@@ -121,6 +123,7 @@ export class PeerGameSession {
       this.hostState = createHostGameState({
         roomCode: this.roomCode,
         presetKey: this.presetKey,
+        customConfig: this.customConfig,
         hostPlayer: { id: this.clientId, name: this.playerName },
       });
       this.onStatusChange('Hosting room');
@@ -352,9 +355,9 @@ export class PeerGameSession {
     this.broadcastState();
   }
 
-  hostChangePreset(presetKey) {
+  hostChangePreset(presetKey, customConfig = null) {
     if (this.role !== 'host' || !this.hostState) return;
-    if (updateLobbyPreset(this.hostState, presetKey)) {
+    if (updateLobbyPreset(this.hostState, presetKey, customConfig)) {
       this.broadcastState();
     }
   }

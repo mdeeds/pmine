@@ -6,6 +6,28 @@ export const BOARD_PRESETS = {
   large: { key: 'large', label: 'Large (16×24)', rows: 16, cols: 24, mines: 72 },
 };
 
+export const DEFAULT_CUSTOM_CONFIG = { rows: 16, cols: 20, mines: 32 };
+
+export function sanitizeCustomConfig(raw) {
+  const rows = Math.max(6, Math.min(24, Math.floor(Number(raw?.rows) || DEFAULT_CUSTOM_CONFIG.rows)));
+  const cols = Math.max(6, Math.min(30, Math.floor(Number(raw?.cols) || DEFAULT_CUSTOM_CONFIG.cols)));
+  const maxMines = Math.max(1, rows * cols - 1);
+  const mines = Math.max(1, Math.min(maxMines, Math.floor(Number(raw?.mines) || DEFAULT_CUSTOM_CONFIG.mines)));
+  return { rows, cols, mines };
+}
+
+export function resolveBoardConfig(presetKey, customConfig) {
+  if (presetKey === 'custom') {
+    const clean = sanitizeCustomConfig(customConfig);
+    return {
+      key: 'custom',
+      label: `Custom (${clean.rows}×${clean.cols})`,
+      ...clean,
+    };
+  }
+  return BOARD_PRESETS[presetKey] || BOARD_PRESETS.classic;
+}
+
 const PLAYER_COLORS = [
   '#2563eb', // blue
   '#0f766e', // teal
@@ -68,14 +90,21 @@ function createEmptyBoard(rows, cols) {
   return board;
 }
 
-export function createHostGameState({ roomCode, presetKey = 'classic', hostPlayer }) {
-  const preset = BOARD_PRESETS[presetKey] || BOARD_PRESETS.classic;
+export function createHostGameState({
+  roomCode,
+  presetKey = 'classic',
+  customConfig = DEFAULT_CUSTOM_CONFIG,
+  hostPlayer,
+}) {
+  const cleanCustom = sanitizeCustomConfig(customConfig);
+  const config = resolveBoardConfig(presetKey, cleanCustom);
   return {
     roomCode,
-    presetKey: preset.key,
-    rows: preset.rows,
-    cols: preset.cols,
-    mineCount: preset.mines,
+    presetKey: config.key,
+    customConfig: cleanCustom,
+    rows: config.rows,
+    cols: config.cols,
+    mineCount: config.mines,
     status: 'LOBBY', // 'LOBBY' | 'PLAYING' | 'GAME_OVER'
     round: 1,
     turnPhase: 'WAITING_FIRST_PICK', // 'WAITING_FIRST_PICK' | 'COUNTDOWN'
@@ -83,7 +112,7 @@ export function createHostGameState({ roomCode, presetKey = 'classic', hostPlaye
     minesPlaced: false,
     mines: new Set(),
     adjacentGrid: null,
-    board: createEmptyBoard(preset.rows, preset.cols),
+    board: createEmptyBoard(config.rows, config.cols),
     players: hostPlayer ? [createPlayerRecord(hostPlayer, 0)] : [],
     lastRoundSummary: null,
     endReason: null,
@@ -131,23 +160,26 @@ export function markPlayerDisconnected(state, playerId) {
   return true;
 }
 
-export function updateLobbyPreset(state, presetKey) {
+export function updateLobbyPreset(state, presetKey, customConfig) {
   if (state.status !== 'LOBBY') return false;
-  const preset = BOARD_PRESETS[presetKey];
-  if (!preset) return false;
-  state.presetKey = preset.key;
-  state.rows = preset.rows;
-  state.cols = preset.cols;
-  state.mineCount = preset.mines;
-  state.board = createEmptyBoard(preset.rows, preset.cols);
+  if (presetKey !== 'custom' && !BOARD_PRESETS[presetKey]) return false;
+  if (customConfig) {
+    state.customConfig = sanitizeCustomConfig(customConfig);
+  }
+  const config = resolveBoardConfig(presetKey, state.customConfig);
+  state.presetKey = config.key;
+  state.rows = config.rows;
+  state.cols = config.cols;
+  state.mineCount = config.mines;
+  state.board = createEmptyBoard(config.rows, config.cols);
   return true;
 }
 
 export function startGame(state) {
-  const preset = BOARD_PRESETS[state.presetKey] || BOARD_PRESETS.classic;
-  state.rows = preset.rows;
-  state.cols = preset.cols;
-  state.mineCount = preset.mines;
+  const config = resolveBoardConfig(state.presetKey, state.customConfig);
+  state.rows = config.rows;
+  state.cols = config.cols;
+  state.mineCount = config.mines;
   state.status = 'PLAYING';
   state.round = 1;
   state.turnPhase = 'WAITING_FIRST_PICK';
@@ -155,7 +187,7 @@ export function startGame(state) {
   state.minesPlaced = false;
   state.mines = new Set();
   state.adjacentGrid = null;
-  state.board = createEmptyBoard(preset.rows, preset.cols);
+  state.board = createEmptyBoard(config.rows, config.cols);
   state.lastRoundSummary = null;
   state.endReason = null;
   state.eventsLog = [];
@@ -585,8 +617,14 @@ export function resolveRound(state) {
   if (revealedSafeCount >= totalSafeCount) {
     state.status = 'GAME_OVER';
     state.endReason = 'BOARD_CLEARED';
+    for (const p of state.players) {
+      if (p.tempPoints > 0) {
+        p.storedPoints = roundPoints(p.storedPoints + p.tempPoints);
+        p.tempPoints = 0;
+      }
+    }
     revealAllMinesOnBoard(state);
-    summaryNotes.push('All safe squares cleared! Only stored points count.');
+    summaryNotes.push('All safe squares cleared! All unbanked points were banked.');
   } else if (remainingLiving.length === 0) {
     state.status = 'GAME_OVER';
     state.endReason = 'ALL_ELIMINATED';
@@ -624,6 +662,7 @@ export function serializePublicState(state, now = Date.now()) {
   return {
     roomCode: state.roomCode,
     presetKey: state.presetKey,
+    customConfig: state.customConfig,
     rows: state.rows,
     cols: state.cols,
     mineCount: state.mineCount,
